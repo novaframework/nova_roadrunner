@@ -148,6 +148,29 @@ jobs:
       - name: Run dialyzer
         run: make dialyzer
 
+  # ELP lint + eqWAlizer over the whole tree (`.elp.toml` selects the
+  # test,eqwalizer profiles); both must report no errors.
+  elp:
+    name: ELP
+
+    needs: cache-erlang
+
+    runs-on: ubuntu-26.04
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-erlang
+        with:
+          build-cache-key: ${{ needs.cache-erlang.outputs.build-cache-key }}
+          build-cache-prefix: ${{ needs.cache-erlang.outputs.build-cache-prefix }}
+          rebar-cache-key: ${{ needs.cache-erlang.outputs.rebar-cache-key }}
+
+      - uses: Taure/erlang-ci/elp@f2ab9eb4ea01bdee028bca736f89ec152ef41aa9 # v2.13.1
+        with:
+          mode: both
+          eqwalize-scope: all
+
   # eunit + ct + the 100 % coverage gate on the primary OTP (the
   # `.tool-versions` dev/CI target). The gate sums the eunit and ct coverdata
   # (the suite deliberately splits coverage between them), so all three steps
