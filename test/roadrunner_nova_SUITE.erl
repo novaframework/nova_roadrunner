@@ -23,6 +23,7 @@ Most cases drive `roadrunner_nova_test_plugin`, a plugin that calls
     binary_status/1,
     sendfile_sends_the_range/1,
     sendfile_keeps_its_content_length/1,
+    sendfile_with_a_binary_status/1,
     no_cookie_when_the_session_exists/1,
     response_cookie_and_headers/1,
     compresses_when_asked/1,
@@ -55,6 +56,7 @@ all() ->
         binary_status,
         sendfile_sends_the_range,
         sendfile_keeps_its_content_length,
+        sendfile_with_a_binary_status,
         no_cookie_when_the_session_exists,
         response_cookie_and_headers,
         compresses_when_asked,
@@ -108,6 +110,7 @@ routes(File) ->
         [
             plugin_route(sendfile, #{action => sendfile, file => File}),
             plugin_route(sendfile_sized, #{action => sendfile_sized, file => File}),
+            plugin_route(sendfile_status, #{action => sendfile_status, file => File}),
             #{
                 plugins => [
                     {pre_request, nova_multipart_plugin, #{
@@ -171,6 +174,9 @@ sendfile_sends_the_range(Config) ->
 sendfile_keeps_its_content_length(Config) ->
     {200, Headers, ~"123"} = request(Config, ~"GET /sendfile_sized HTTP/1.1\r\n", <<>>),
     ?assertMatch({match, [_]}, re:run(Headers, "(?i)\r\ncontent-length:", [global])).
+
+sendfile_with_a_binary_status(Config) ->
+    ?assertMatch({206, _, ~"123"}, request(Config, ~"GET /sendfile_status HTTP/1.1\r\n", <<>>)).
 
 no_cookie_when_the_session_exists(Config) ->
     %% A request with a session gets no new session cookie.

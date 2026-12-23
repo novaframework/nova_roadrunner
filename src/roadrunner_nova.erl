@@ -149,7 +149,7 @@ name(Ref) ->
     Req :: cowboy_req:req().
 reply(Status, Headers0, {sendfile, Offset, Length, Path}, Req) ->
     Headers = with_content_length(Length, response_headers(Headers0, Req)),
-    _ = roadrunner_send:file(Status, Headers, {Path, Offset, Length}, rr(Req)),
+    _ = roadrunner_send:file(status(Status), Headers, {Path, Offset, Length}, rr(Req)),
     replied(Req);
 reply(Status, Headers0, Body0, #{roadrunner_compress := Compress} = Req) ->
     RR = rr(Req),

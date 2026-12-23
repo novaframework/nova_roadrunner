@@ -42,6 +42,8 @@ act(sendfile, Req, #{file := File}) ->
 act(sendfile_sized, Req, #{file := File}) ->
     Headers = #{~"content-type" => ~"text/plain", ~"content-length" => ~"3"},
     nova_req:reply(200, Headers, {sendfile, 1, 3, File}, Req);
+act(sendfile_status, Req, #{file := File}) ->
+    nova_req:reply(~"206 Partial Content", #{}, {sendfile, 1, 3, File}, Req);
 act(cookie, Req0, _Options) ->
     Req1 = nova_req:set_resp_cookie(~"a", ~"1", Req0),
     Req2 = nova_req:set_resp_header(~"x-set", ~"v", Req1),
