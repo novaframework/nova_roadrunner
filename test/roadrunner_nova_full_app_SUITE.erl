@@ -398,7 +398,7 @@ ws_connect(Config, Path) ->
 %% server sends right after the 101 can share its TCP segment, and has to stay
 %% on the socket for ws_recv/1.
 recv_head(Socket, Acc) ->
-    {ok, Byte} = gen_tcp:recv(Socket, 1, 5000),
+    {ok, <<Byte/binary>>} = gen_tcp:recv(Socket, 1, 5000),
     case <<Acc/binary, Byte/binary>> of
         <<_/binary>> = Head when
             byte_size(Head) >= 4,

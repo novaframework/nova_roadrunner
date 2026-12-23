@@ -24,12 +24,16 @@ init(#{handler := Handler, state := State} = Session) ->
     end.
 
 -spec handle_frame(roadrunner_ws:frame(), session()) -> roadrunner_ws_handler:result().
-handle_frame(#{opcode := Opcode, payload := Payload}, Session) ->
+handle_frame(#{opcode := Opcode, payload := Payload}, Session) when
+    Opcode =:= text; Opcode =:= binary
+->
     handle({Opcode, iolist_to_binary(Payload)}, Session).
 
 %% Roadrunner already answered a ping; Cowboy hands the handler both.
 -spec handle_control(roadrunner_ws:frame(), session()) -> roadrunner_ws_handler:result().
-handle_control(#{opcode := Opcode, payload := Payload}, Session) ->
+handle_control(#{opcode := Opcode, payload := Payload}, Session) when
+    Opcode =:= ping; Opcode =:= pong
+->
     handle({Opcode, iolist_to_binary(Payload)}, Session).
 
 -spec handle_info(term(), session()) -> roadrunner_ws_handler:result().
@@ -56,7 +60,7 @@ handle(Frame, #{handler := Handler, state := State} = Session) ->
     result(Handler:websocket_handle(Frame, State), Session).
 
 %% A Cowboy callback's result as Roadrunner's.
--spec result(term(), session()) -> roadrunner_ws_handler:result().
+-spec result(dynamic(), session()) -> roadrunner_ws_handler:result().
 result({stop, State}, Session) ->
     {close, 1000, <<>>, Session#{state := State}};
 result({ok, State}, Session) ->
@@ -72,14 +76,14 @@ result({Commands, State}, Session) when is_list(Commands) ->
 result({Commands, State, hibernate}, Session) when is_list(Commands) ->
     commands(Commands, [hibernate], Session#{state := State}).
 
--spec frames(term()) -> [term()].
+-spec frames(dynamic()) -> [dynamic()].
 frames(Frames) when is_list(Frames) -> Frames;
 frames(Frame) -> [Frame].
 
 %% Cowboy's commands: frames to send, up to a close; the commands that tune
 %% Cowboy's own connection (`active`, `deflate`, `set_options`,
 %% `shutdown_reason`) have no Roadrunner counterpart and are skipped.
--spec commands([term()], [hibernate], session()) -> roadrunner_ws_handler:result().
+-spec commands([dynamic()], [hibernate], session()) -> roadrunner_ws_handler:result().
 commands(Commands, Opts, Session) ->
     case outbound(Commands) of
         {Frames, none} when Opts =:= [] -> {reply, Frames, Session};
@@ -88,7 +92,7 @@ commands(Commands, Opts, Session) ->
         {Frames, {Code, Reason}} -> {close, Code, Reason, Frames, Session}
     end.
 
--spec outbound([term()]) ->
+-spec outbound([dynamic()]) ->
     {[{roadrunner_ws:opcode(), iodata()}], none | {pos_integer(), iodata()}}.
 outbound([]) ->
     {[], none};
@@ -107,7 +111,7 @@ outbound([Command | Rest]) ->
         skip -> {Frames, Close}
     end.
 
--spec frame(term()) -> {ok, {roadrunner_ws:opcode(), iodata()}} | skip.
+-spec frame(dynamic()) -> {ok, {roadrunner_ws:opcode(), iodata()}} | skip.
 frame({Opcode, Data}) when Opcode =:= text; Opcode =:= binary; Opcode =:= ping; Opcode =:= pong ->
     {ok, {Opcode, Data}};
 frame(Opcode) when Opcode =:= ping; Opcode =:= pong ->

@@ -6,9 +6,10 @@
 %% results; it touches no connection, so its callbacks are called directly.
 
 -define(WS, roadrunner_nova_ws).
+-define(REQ, roadrunner_nova_test_req).
 
 session(Fun) ->
-    #{handler => roadrunner_nova_ws_fake, state => Fun, req => #{path => ~"/ws"}}.
+    #{handler => roadrunner_nova_ws_fake, state => Fun, req => ?REQ:new()}.
 
 returning(Result) ->
     session(fun(_Call) -> Result end).
@@ -18,7 +19,7 @@ init_runs_websocket_init_test() ->
     ?assertMatch({reply, [{text, ~"hi"}], #{state := new}}, ?WS:init(S)).
 
 init_without_websocket_init_test() ->
-    S = #{handler => roadrunner_nova_ws_bare, state => st, req => #{}},
+    S = #{handler => roadrunner_nova_ws_bare, state => st, req => ?REQ:new()},
     ?assertEqual({ok, S}, ?WS:init(S)).
 
 frames_reach_websocket_handle_test() ->
@@ -27,10 +28,10 @@ frames_reach_websocket_handle_test() ->
         Self ! Call,
         {ok, s}
     end),
-    {ok, _} = ?WS:handle_frame(#{opcode => text, payload => [~"a", ~"b"]}, S),
-    {ok, _} = ?WS:handle_frame(#{opcode => binary, payload => ~"bin"}, S),
-    {ok, _} = ?WS:handle_control(#{opcode => ping, payload => ~"p"}, S),
-    {ok, _} = ?WS:handle_control(#{opcode => pong, payload => <<>>}, S),
+    {ok, _} = ?WS:handle_frame(?REQ:frame(text, ~"ab"), S),
+    {ok, _} = ?WS:handle_frame(?REQ:frame(binary, ~"bin"), S),
+    {ok, _} = ?WS:handle_control(?REQ:frame(ping, ~"p"), S),
+    {ok, _} = ?WS:handle_control(?REQ:frame(pong, <<>>), S),
     ?assertEqual(
         [
             {handle, {text, ~"ab"}},
@@ -56,7 +57,7 @@ drain_closes_as_going_away_test() ->
     ?assertEqual({close, 1001, <<>>, S}, ?WS:handle_drain(0, S)).
 
 results_test_() ->
-    Frame = #{opcode => text, payload => ~"x"},
+    Frame = ?REQ:frame(text, ~"x"),
     Cases = [
         {{stop, s1}, {close, 1000, <<>>, s1}},
         {{ok, s1}, {ok, s1}},
@@ -111,7 +112,7 @@ terminate_reports_cowboy_reasons_test() ->
         begin
             ok = ?WS:terminate(Reason, S),
             ?assertEqual(
-                {terminate, Cowboy, #{path => ~"/ws"}},
+                {terminate, Cowboy, ?REQ:new()},
                 receive
                     M -> M
                 after 0 -> none
@@ -123,5 +124,6 @@ terminate_reports_cowboy_reasons_test() ->
 
 terminate_without_the_callback_test() ->
     ?assertEqual(
-        ok, ?WS:terminate(normal, #{handler => roadrunner_nova_ws_bare, state => s, req => #{}})
+        ok,
+        ?WS:terminate(normal, #{handler => roadrunner_nova_ws_bare, state => s, req => ?REQ:new()})
     ).

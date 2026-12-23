@@ -58,6 +58,8 @@ connection (sending a response, reading the body).
 %% today, so no request reaches `upgrade/6`'s mapping of them.
 -export([ws_opts/2]).
 
+-export([rr/1]).
+
 %% Cowboy's defaults for the body-reading options.
 -define(READ_BODY_LENGTH, 8000000).
 -define(READ_PART_LENGTH, 64000).
@@ -149,7 +151,9 @@ name(Ref) ->
     Req :: cowboy_req:req().
 reply(Status, Headers0, {sendfile, Offset, Length, Path}, Req) ->
     Headers = with_content_length(Length, response_headers(Headers0, Req)),
-    _ = roadrunner_send:file(Status, Headers, {Path, Offset, Length}, rr(Req)),
+    _ = roadrunner_send:file(
+        status(Status), Headers, {filename:flatten(Path), Offset, Length}, rr(Req)
+    ),
     replied(Req);
 reply(Status, Headers0, Body0, #{roadrunner_compress := Compress} = Req) ->
     RR = rr(Req),
@@ -178,13 +182,13 @@ stream_reply(Status, Headers, Req) ->
 
 -doc false.
 -spec stream_body(iodata(), fin | nofin, cowboy_req:req()) -> ok.
-stream_body(Data, IsFin, #{roadrunner_stream := Send}) ->
+stream_body(Data, IsFin, #{roadrunner_stream := Send}) when is_function(Send, 2) ->
     _ = Send(Data, IsFin),
     ok.
 
 -doc false.
 -spec stream_trailers(cowboy:http_headers(), cowboy_req:req()) -> ok.
-stream_trailers(Trailers, #{roadrunner_stream := Send}) ->
+stream_trailers(Trailers, #{roadrunner_stream := Send}) when is_function(Send, 2) ->
     _ = Send(<<>>, {fin, header_list(Trailers)}),
     ok.
 
@@ -194,8 +198,7 @@ stream_trailers(Trailers, #{roadrunner_stream := Send}) ->
 when
     Req :: cowboy_req:req().
 read_body(Req, Opts) ->
-    Length = maps:get(length, Opts, ?READ_BODY_LENGTH),
-    case roadrunner_req:read_body(rr(Req), #{length => Length}) of
+    case roadrunner_req:read_body(rr(Req), length_opts(Opts, ?READ_BODY_LENGTH)) of
         {ok, Data, RR} -> {ok, iolist_to_binary(Data), Req#{roadrunner_req := RR}};
         {more, Data, RR} -> {more, iolist_to_binary(Data), Req#{roadrunner_req := RR}};
         {error, Reason} -> exit(request_error(Reason))
@@ -207,8 +210,7 @@ read_body(Req, Opts) ->
 when
     Req :: cowboy_req:req().
 read_part(Req, Opts) ->
-    Length = maps:get(length, Opts, ?READ_PART_LENGTH),
-    case roadrunner_multipart:read_part(rr(Req), #{length => Length}) of
+    case roadrunner_multipart:read_part(rr(Req), length_opts(Opts, ?READ_PART_LENGTH)) of
         {ok, Headers, RR} -> {ok, maps:from_list(Headers), Req#{roadrunner_req := RR}};
         {done, RR} -> {done, Req#{roadrunner_req := RR}};
         {error, Reason} -> exit(multipart_error(Reason))
@@ -220,8 +222,7 @@ read_part(Req, Opts) ->
 when
     Req :: cowboy_req:req().
 read_part_body(Req, Opts) ->
-    Length = maps:get(length, Opts, ?READ_BODY_LENGTH),
-    case roadrunner_multipart:read_part_body(rr(Req), #{length => Length}) of
+    case roadrunner_multipart:read_part_body(rr(Req), length_opts(Opts, ?READ_BODY_LENGTH)) of
         {ok, Data, RR} -> {ok, Data, Req#{roadrunner_req := RR}};
         {more, Data, RR} -> {more, Data, Req#{roadrunner_req := RR}};
         {error, Reason} -> exit(multipart_error(Reason))
@@ -247,29 +248,49 @@ upgrade(cowboy_websocket, Req, Env, Handler, State, Opts) ->
 -doc false.
 -spec ws_opts(cowboy_websocket:opts(), cowboy_req:req()) -> roadrunner_ws_handler:upgrade_opts().
 ws_opts(Opts, Req) ->
-    maps:fold(
-        fun
-            (idle_timeout, Timeout, Acc) -> Acc#{idle_timeout => Timeout};
-            (max_frame_size, infinity, Acc) -> Acc;
-            (max_frame_size, Size, Acc) -> Acc#{max_frame_size => Size, max_message_size => Size};
-            (compress, Compress, Acc) -> Acc#{compress => Compress};
-            (_Key, _Value, Acc) -> Acc
-        end,
-        #{headers => cookie_headers(Req)},
-        Opts
-    ).
+    frame_size(Opts, compress(Opts, idle_timeout(Opts, #{headers => cookie_headers(Req)}))).
+
+-spec idle_timeout(cowboy_websocket:opts(), WsOpts) -> WsOpts when
+    WsOpts :: roadrunner_ws_handler:upgrade_opts().
+idle_timeout(#{idle_timeout := Timeout}, WsOpts) -> WsOpts#{idle_timeout => Timeout};
+idle_timeout(_Opts, WsOpts) -> WsOpts.
+
+-spec compress(cowboy_websocket:opts(), WsOpts) -> WsOpts when
+    WsOpts :: roadrunner_ws_handler:upgrade_opts().
+compress(#{compress := Compress}, WsOpts) -> WsOpts#{compress => Compress};
+compress(_Opts, WsOpts) -> WsOpts.
+
+-spec frame_size(cowboy_websocket:opts(), WsOpts) -> WsOpts when
+    WsOpts :: roadrunner_ws_handler:upgrade_opts().
+frame_size(#{max_frame_size := infinity}, WsOpts) ->
+    WsOpts;
+frame_size(#{max_frame_size := Size}, WsOpts) ->
+    WsOpts#{max_frame_size => Size, max_message_size => Size};
+frame_size(_Opts, WsOpts) ->
+    WsOpts.
 
 %% =============================================================================
 %% Helpers
 %% =============================================================================
 
+-doc false.
 -spec rr(cowboy_req:req()) -> roadrunner_req:request().
-rr(#{roadrunner_req := RR}) -> RR.
+rr(#{roadrunner_req := RR}) -> open_map(RR).
+
+-spec open_map(dynamic()) -> dynamic().
+open_map(#{} = RR) -> RR.
+
+-spec length_opts(cowboy_req:read_body_opts(), pos_integer()) -> #{length => pos_integer()}.
+length_opts(Opts, Default) ->
+    case maps:get(length, Opts, Default) of
+        infinity -> #{};
+        Length -> #{length => Length}
+    end.
 
 %% A request after its response went out, as `cowboy_req` leaves it.
 -spec replied(Req) -> Req when Req :: cowboy_req:req().
 replied(Req) ->
-    (maps:without([resp_headers, resp_cookies, resp_body], Req))#{has_sent_resp => true}.
+    (open_map(maps:without([resp_headers, resp_cookies, resp_body], Req)))#{has_sent_resp => true}.
 
 %% The headers a response carries: those set on the request, the call's
 %% (which win), and a `set-cookie` for each cookie set on the request.
