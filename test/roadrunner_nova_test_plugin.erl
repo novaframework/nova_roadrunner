@@ -53,6 +53,9 @@ act(big, Req, _Options) ->
     nova_req:reply(200, #{~"content-type" => ~"text/plain"}, binary:copy(~"a", 4096), Req);
 act(read_body, Req, _Options) ->
     guarded(fun() -> read_body(Req, []) end, Req);
+act(read_all, Req0, _Options) ->
+    {ok, Body, Req} = nova_req:read_body(Req0, #{length => infinity}),
+    nova_req:reply(200, #{}, Body, Req);
 act(read_parts, Req, _Options) ->
     guarded(fun() -> read_parts(Req, []) end, Req).
 

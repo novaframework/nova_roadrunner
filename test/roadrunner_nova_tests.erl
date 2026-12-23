@@ -2,8 +2,10 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+-define(REQ, roadrunner_nova_test_req).
+
 ws_opts_without_options_test() ->
-    ?assertEqual(#{headers => []}, roadrunner_nova:ws_opts(#{}, #{})).
+    ?assertEqual(#{headers => []}, roadrunner_nova:ws_opts(#{}, ?REQ:new())).
 
 ws_opts_maps_cowboy_options_test() ->
     Opts = #{idle_timeout => 1000, max_frame_size => 64, compress => true, active_n => 10},
@@ -15,10 +17,12 @@ ws_opts_maps_cowboy_options_test() ->
             max_message_size => 64,
             compress => true
         },
-        roadrunner_nova:ws_opts(Opts, #{resp_cookies => #{~"session_id" => ~"session_id=1"}})
+        roadrunner_nova:ws_opts(Opts, (?REQ:new())#{
+            resp_cookies => #{~"session_id" => ~"session_id=1"}
+        })
     ).
 
 ws_opts_unbounded_frames_test() ->
     ?assertEqual(
-        #{headers => []}, roadrunner_nova:ws_opts(#{max_frame_size => infinity}, #{})
+        #{headers => []}, roadrunner_nova:ws_opts(#{max_frame_size => infinity}, ?REQ:new())
     ).

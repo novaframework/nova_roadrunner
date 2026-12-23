@@ -15,7 +15,6 @@ Most cases drive `roadrunner_nova_test_plugin`, a plugin that calls
 -include_lib("stdlib/include/assert.hrl").
 
 -export([suite/0, all/0, init_per_suite/1, end_per_suite/1]).
--export([unreachable/1, uploaded/1, decoded/1]).
 -export([
     nothing_sent_is_204/1,
     inform_goes_before_the_response/1,
@@ -28,6 +27,7 @@ Most cases drive `roadrunner_nova_test_plugin`, a plugin that calls
     response_cookie_and_headers/1,
     compresses_when_asked/1,
     reads_the_body_in_pieces/1,
+    reads_the_whole_body/1,
     body_read_timeout/1,
     body_over_the_cap/1,
     malformed_chunked_body/1,
@@ -44,6 +44,7 @@ Most cases drive `roadrunner_nova_test_plugin`, a plugin that calls
 ]).
 
 -define(PLUGIN, roadrunner_nova_test_plugin).
+-define(CONTROLLER, roadrunner_nova_test_controller).
 
 suite() ->
     [{timetrap, {seconds, 60}}].
@@ -61,6 +62,7 @@ all() ->
         response_cookie_and_headers,
         compresses_when_asked,
         reads_the_body_in_pieces,
+        reads_the_whole_body,
         body_read_timeout,
         body_over_the_cap,
         malformed_chunked_body,
@@ -104,7 +106,7 @@ end_per_suite(_Config) ->
 
 routes(File) ->
     Actions = [
-        nothing, inform, stream, binary_status, cookie, big, read_body, read_parts
+        nothing, inform, stream, binary_status, cookie, big, read_body, read_all, read_parts
     ],
     [plugin_route(Action, #{action => Action}) || Action <- Actions] ++
         [
@@ -117,11 +119,11 @@ routes(File) ->
                         handler => {nova_multipart_memory_handler, #{}}
                     }}
                 ],
-                routes => [{"/upload", fun ?MODULE:uploaded/1, #{methods => [post]}}]
+                routes => [{"/upload", fun ?CONTROLLER:uploaded/1, #{methods => [post]}}]
             },
             #{
                 plugins => [{pre_request, nova_request_plugin, #{decode_json_body => true}}],
-                routes => [{"/json", fun ?MODULE:decoded/1, #{methods => [post]}}]
+                routes => [{"/json", fun ?CONTROLLER:decoded/1, #{methods => [post]}}]
             }
         ].
 
@@ -129,19 +131,9 @@ plugin_route(Action, Options) ->
     #{
         plugins => [{pre_request, ?PLUGIN, Options}],
         routes => [
-            {"/" ++ atom_to_list(Action), fun ?MODULE:unreachable/1, #{methods => [get, post]}}
+            {"/" ++ atom_to_list(Action), fun ?CONTROLLER:unreachable/1, #{methods => [get, post]}}
         ]
     }.
-
-%% The plugins stop the pipeline before the controller.
-unreachable(_Req) ->
-    {status, 500}.
-
-uploaded(#{params := Params, files := Files}) ->
-    {json, #{params => Params, files => length(Files)}}.
-
-decoded(#{json := Json}) ->
-    {json, Json}.
 
 %% =============================================================================
 %% Responses
@@ -206,6 +198,12 @@ reads_the_body_in_pieces(Config) ->
     ?assertMatch(
         {200, _, ~"0123456789"},
         request(Config, ~"POST /read_body HTTP/1.1\r\ncontent-length: 10\r\n", ~"0123456789")
+    ).
+
+reads_the_whole_body(Config) ->
+    ?assertMatch(
+        {200, _, ~"0123456789"},
+        request(Config, ~"POST /read_all HTTP/1.1\r\ncontent-length: 10\r\n", ~"0123456789")
     ).
 
 body_read_timeout(Config) ->
@@ -367,11 +365,11 @@ env() ->
 %% A server and client chain, with RSA keys as Roadrunner's own TLS tests
 %% use.
 certs() ->
-    Key = fun() -> public_key:generate_key({rsa, 2048, 65537}) end,
-    Chain = fun() ->
-        #{root => [{key, Key()}, {digest, sha256}], peer => [{key, Key()}, {digest, sha256}]}
-    end,
-    public_key:pkix_test_data(#{server_chain => Chain(), client_chain => Chain()}).
+    Chain = #{
+        root => [{key, {rsa, 2048, 65537}}, {digest, sha256}],
+        peer => [{key, {rsa, 2048, 65537}}, {digest, sha256}]
+    },
+    public_key:pkix_test_data(#{server_chain => Chain, client_chain => Chain}).
 
 pem(Type, Der) ->
     public_key:pem_encode([{Type, Der, not_encrypted}]).
@@ -427,7 +425,7 @@ raw(Port, Data) ->
 
 recv_all(Socket, Acc) ->
     case gen_tcp:recv(Socket, 0, 10000) of
-        {ok, Bytes} -> recv_all(Socket, <<Acc/binary, Bytes/binary>>);
+        {ok, Bytes} when is_binary(Bytes) -> recv_all(Socket, <<Acc/binary, Bytes/binary>>);
         {error, closed} -> Acc
     end.
 

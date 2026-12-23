@@ -19,18 +19,23 @@ handle(Req) ->
 %% as Cowboy does.
 -spec run(roadrunner_req:request()) -> roadrunner_req:request().
 run(RR0) ->
-    #{env := Env, compress := Compress} = roadrunner_req:state(RR0),
+    {Env, Compress} = state(roadrunner_req:state(RR0)),
     Req0 = nova_session:start_request(request(RR0, Compress)),
-    #{roadrunner_req := RR} =
+    RR = roadrunner_nova:rr(
         case nova_server:execute(Req0, Env) of
             {ok, Req, _Env} -> Req;
             {stop, Req} -> Req
-        end,
+        end
+    ),
     case roadrunner_send:status(RR) of
         none -> ok = roadrunner_send:reply(204, [], <<>>, RR);
         _Sent -> ok
     end,
     RR.
+
+-spec state(term()) -> {map(), boolean()}.
+state(#{env := Env, compress := Compress}) when is_map(Env), is_boolean(Compress) ->
+    {Env, Compress}.
 
 %% The request map Nova's code reads, with the keys and value types of
 %% Cowboy's (see `nova_server`).
@@ -82,7 +87,7 @@ headers(Headers) ->
 separator(~"cookie") -> ~"; ";
 separator(_Name) -> ~", ".
 
--spec version(roadrunner_http:version()) -> cowboy:http_version().
+-spec version(roadrunner_http:version()) -> cowboy:http_version() | 'HTTP/3'.
 version({1, 0}) -> 'HTTP/1.0';
 version({1, 1}) -> 'HTTP/1.1';
 version({2, 0}) -> 'HTTP/2';
@@ -120,6 +125,9 @@ cert(http, _RR) ->
 %% `body_length`: `undefined` for a body of unknown length (chunked, or an
 %% HTTP/2 or HTTP/3 body without `content-length`).
 -spec body_length(cowboy:http_headers(), boolean()) -> non_neg_integer() | undefined.
-body_length(#{~"content-length" := Length}, _HasBody) -> binary_to_integer(Length);
-body_length(_Headers, false) -> 0;
-body_length(_Headers, true) -> undefined.
+body_length(#{~"content-length" := Length}, _HasBody) when is_binary(Length) ->
+    binary_to_integer(Length);
+body_length(_Headers, false) ->
+    0;
+body_length(_Headers, true) ->
+    undefined.
